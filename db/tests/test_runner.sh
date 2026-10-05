@@ -13,11 +13,11 @@ echo "== rerun idempotency (migrate.sh twice) =="
 BEFORE_TS="$("$PSQL_CMD" "$DATABASE_URL" -tA -c "SELECT string_agg(version_num || '|' || applied_at::text, ',' ORDER BY version_num) FROM schema_migrations")"
 if "$ROOT/db/scripts/migrate.sh" >/tmp/rerun1.log 2>&1; then ok "rerun-1 exit 0"; else bad "rerun-1 exit nonzero"; fi
 if "$ROOT/db/scripts/migrate.sh" >/tmp/rerun2.log 2>&1; then ok "rerun-2 exit 0"; else bad "rerun-2 exit nonzero"; fi
-N=$("$PSQL_CMD" "$DATABASE_URL" -tA -c "SELECT count(*) FROM schema_migrations WHERE version_num IN ('01_extensions_roles','02_base','03_inventory','04_credentials')")
-if [ "$N" = "4" ]; then ok "4 versions recorded (n=$N)"; else bad "versions count=$N"; fi
+N=$("$PSQL_CMD" "$DATABASE_URL" -tA -c "SELECT count(*) FROM schema_migrations WHERE version_num IN ('01_extensions_roles','02_base','03_inventory','04_credentials','05_jobs_registry')")
+if [ "$N" = "5" ]; then ok "5 versions recorded (n=$N)"; else bad "versions count=$N"; fi
 AFTER_TS="$("$PSQL_CMD" "$DATABASE_URL" -tA -c "SELECT string_agg(version_num || '|' || applied_at::text, ',' ORDER BY version_num) FROM schema_migrations")"
 if [ "$BEFORE_TS" = "$AFTER_TS" ]; then ok "applied_at stable across reruns (skip, no re-apply)"; else bad "applied_at changed across reruns"; fi
-if grep -q "SKIP" /tmp/rerun2.log && grep -q "skipping 4" /tmp/rerun2.log; then ok "rerun skips already-applied migrations"; else bad "rerun did not log SKIP for applied migrations"; fi
+if grep -q "SKIP" /tmp/rerun2.log && grep -q "skipping 5" /tmp/rerun2.log; then ok "rerun skips already-applied migrations"; else bad "rerun did not log SKIP for applied migrations"; fi
 if grep -q "CREATE TABLE" /tmp/rerun2.log; then bad "rerun re-executed DDL instead of skipping"; else ok "rerun executed no DDL"; fi
 
 echo "== checksum drift fails =="
