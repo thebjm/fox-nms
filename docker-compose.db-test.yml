@@ -1,0 +1,29 @@
+services:
+  db-test:
+    image: timescale/timescaledb:2.15.3-pg16
+    container_name: nms-db-test
+    restart: "no"
+    environment:
+      POSTGRES_USER: "${POSTGRES_USER:-nms}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-nms-test-only-change-me}"
+      POSTGRES_DB: "${POSTGRES_DB:-nms_test}"
+      # Timescale telemetry off for disposable test env
+      TIMESCALEDB_TELEMETRY: "off"
+    ports:
+      - "${POSTGRES_PORT:-55433}:5432"
+    volumes:
+      - pgdata-test:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-nms} -d $${POSTGRES_DB:-nms_test}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    tmpfs:
+      - /tmp
+    # Disposable: do not use in production. Destroy with:
+    #   docker compose -f docker-compose.db-test.yml down -v
+
+volumes:
+  pgdata-test:
+    name: nms-pgdata-test
