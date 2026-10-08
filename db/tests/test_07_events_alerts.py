@@ -891,7 +891,14 @@ with psycopg.connect(DBURL, autocommit=True) as admin:
                            "ON a.attrelid=c.conrelid AND a.attnum = ANY(c.conkey) "
                            "WHERE c.conrelid='alert_acks'::regclass AND c.contype='f' "
                            "AND a.attname='acked_by'")[0]
-            assert n == 0, "acked_by FK must stay deferred to stage 09"
+            has09 = q_one(cur, "SELECT count(*) FROM schema_migrations WHERE version_num='09_users_security'")[0] == 1
+            if has09:
+                assert n == 1, "acked_by FK must exist once 09 applied"
+                d = q_one(cur, "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                               "WHERE conname='alert_acks_acked_by_fk'")[0]
+                assert "REFERENCES users(id)" in d and "SET NULL" in d, d
+            else:
+                assert n == 0, "acked_by FK must stay deferred to stage 09"
             n = q_one(cur, "SELECT count(*) FROM information_schema.columns WHERE table_schema='public' "
                            "AND table_name IN ('events','alert_rules','alerts','alert_events','alert_transitions',"
                            "'alert_acks','notification_channels','notification_outbox','maintenance_windows') "

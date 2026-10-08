@@ -515,14 +515,23 @@ with psycopg.connect(DBURL, autocommit=True) as admin:
         with psycopg.connect(DBURL, autocommit=True) as c, c.cursor() as cur:
             assert q_one(cur, "SELECT count(*) FROM pg_tables WHERE schemaname='public' "
                               "AND tablename='metric_defs'")[0] == 0, "metric_defs placeholder created"
-            for t in ("dlq_entries", "users", "audit_log", "pollers", "worker_sites"):
+            for t in ("dlq_entries", "pollers", "worker_sites"):
                 assert q_one(cur, "SELECT count(*) FROM pg_tables WHERE schemaname='public' AND tablename=%s",
                              (t,))[0] == 0, f"{t} must stay deferred"
+            has09 = q_one(cur, "SELECT count(*) FROM schema_migrations WHERE version_num='09_users_security'")[0] == 1
+            for t in ("users", "audit_log"):
+                n09 = q_one(cur, "SELECT count(*) FROM pg_tables WHERE schemaname='public' AND tablename=%s",
+                            (t,))[0]
+                assert (n09 == 1) == has09, f"{t} presence must follow 09 applied={has09}"
             n = q_one(cur, "SELECT count(*) FROM pg_constraint c JOIN pg_attribute a "
                            "ON a.attrelid=c.conrelid AND a.attnum=ANY(c.conkey) "
                            "WHERE c.conrelid='alert_acks'::regclass AND c.contype='f' "
                            "AND a.attname='acked_by'")[0]
-            assert n == 0, "acked_by FK must stay deferred to stage 09"
+            has09 = q_one(cur, "SELECT count(*) FROM schema_migrations WHERE version_num='09_users_security'")[0] == 1
+            if has09:
+                assert n == 1, "acked_by FK must exist once 09 applied"
+            else:
+                assert n == 0, "acked_by FK must stay deferred to stage 09"
             n = q_one(cur, "SELECT count(*) FROM information_schema.columns WHERE table_schema='public' "
                            "AND table_name IN ('discovery_runs','discovered_hosts','topology_links','link_history',"
                            "'arp_snapshots','mac_snapshots','discovery_failures') AND data_type='bytea'")[0]
