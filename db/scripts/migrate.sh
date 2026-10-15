@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# NMS migration runner — stages 01-09 only. Forward-only, plain SQL.
+# NMS migration runner — stages 01-10 only. Forward-only, plain SQL.
 # Holds ONE PostgreSQL advisory lock for the entire run in a SINGLE psql
 # session (lock survives per-file BEGIN/COMMIT because pg_advisory_lock is
 # session-level, not xact-level). Fails on checksum drift. No downgrades.
@@ -9,7 +9,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MIG_DIR="${MIGRATIONS_DIR:-$ROOT/db/migrations}"
-FILES=("01_extensions_roles.sql" "02_base.sql" "03_inventory.sql" "04_credentials.sql" "05_jobs_registry.sql" "06_hypertables.sql" "07_events_alerts.sql" "08_discovery_topo.sql" "09_users_security.sql")
+FILES=("01_extensions_roles.sql" "02_base.sql" "03_inventory.sql" "04_credentials.sql" "05_jobs_registry.sql" "06_hypertables.sql" "07_events_alerts.sql" "08_discovery_topo.sql" "09_users_security.sql" "10_ops.sql")
 LOCK_KEY="nms-migrations-01-09"
 
 : "${DATABASE_URL:?DATABASE_URL must be set (see .env.db-test.example)}"

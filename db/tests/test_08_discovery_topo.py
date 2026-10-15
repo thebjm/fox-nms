@@ -515,9 +515,14 @@ with psycopg.connect(DBURL, autocommit=True) as admin:
         with psycopg.connect(DBURL, autocommit=True) as c, c.cursor() as cur:
             assert q_one(cur, "SELECT count(*) FROM pg_tables WHERE schemaname='public' "
                               "AND tablename='metric_defs'")[0] == 0, "metric_defs placeholder created"
-            for t in ("dlq_entries", "pollers", "worker_sites"):
-                assert q_one(cur, "SELECT count(*) FROM pg_tables WHERE schemaname='public' AND tablename=%s",
-                             (t,))[0] == 0, f"{t} must stay deferred"
+            has10 = q_one(cur, "SELECT count(*) FROM schema_migrations WHERE version_num='10_ops'")[0] == 1
+            for t in ("dlq_entries", "pollers"):
+                n10 = q_one(cur, "SELECT count(*) FROM pg_tables WHERE schemaname='public' AND tablename=%s",
+                            (t,))[0]
+                assert (n10 == 1) == has10, f"{t} presence must follow 10 applied={has10}"
+            nvw = q_one(cur, "SELECT count(*) FROM pg_views WHERE schemaname='public' "
+                             "AND viewname='worker_sites'")[0]
+            assert (nvw == 1) == has10, f"worker_sites presence must follow 10 applied={has10}"
             has09 = q_one(cur, "SELECT count(*) FROM schema_migrations WHERE version_num='09_users_security'")[0] == 1
             for t in ("users", "audit_log"):
                 n09 = q_one(cur, "SELECT count(*) FROM pg_tables WHERE schemaname='public' AND tablename=%s",

@@ -885,8 +885,10 @@ with psycopg.connect(DBURL, autocommit=True) as admin:
         with psycopg.connect(DBURL, autocommit=True) as c, c.cursor() as cur:
             assert q_one(cur, "SELECT count(*) FROM pg_tables WHERE schemaname='public' "
                               "AND tablename='metric_defs'")[0] == 0, "metric_defs placeholder created"
-            assert q_one(cur, "SELECT count(*) FROM pg_tables WHERE schemaname='public' "
-                              "AND tablename='dlq_entries'")[0] == 0, "dlq_entries must stay stage 10"
+            has10 = q_one(cur, "SELECT count(*) FROM schema_migrations WHERE version_num='10_ops'")[0] == 1
+            n10 = q_one(cur, "SELECT count(*) FROM pg_tables WHERE schemaname='public' "
+                             "AND tablename='dlq_entries'")[0]
+            assert (n10 == 1) == has10, f"dlq_entries presence must follow 10 applied={has10}"
             n = q_one(cur, "SELECT count(*) FROM pg_constraint c JOIN pg_attribute a "
                            "ON a.attrelid=c.conrelid AND a.attnum = ANY(c.conkey) "
                            "WHERE c.conrelid='alert_acks'::regclass AND c.contype='f' "
