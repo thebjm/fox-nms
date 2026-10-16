@@ -1,0 +1,43 @@
+services:
+  api-dev:
+    build: ./backend
+    container_name: nms-api-dev
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    environment:
+      APP_ENV: "${APP_ENV:-dev}"
+      API_VERSION: "${API_VERSION:-0.1.0-phase1}"
+      CORS_ORIGINS: "${CORS_ORIGINS:-http://localhost:5173}"
+
+  web-dev:
+    build: ./frontend
+    container_name: nms-web-dev
+    volumes:
+      - ./frontend:/srv/web
+      - /srv/web/node_modules
+    ports:
+      - "${WEB_PORT:-5173}:5173"
+    environment:
+      VITE_PROXY_TARGET: "http://api-dev:8000"
+    depends_on:
+      - api-dev
+
+  # Optional isolated development database. Disabled by default
+  # (profiles: [dev-db]); never the shared test database.
+  db-dev:
+    image: timescale/timescaledb:2.15.3-pg16
+    profiles: [dev-db]
+    container_name: nms-db-dev
+    restart: "no"
+    environment:
+      POSTGRES_USER: "${DEV_POSTGRES_USER:-nms_dev}"
+      POSTGRES_PASSWORD: "${DEV_POSTGRES_PASSWORD:-nms-dev-only-change-me}"
+      POSTGRES_DB: "${DEV_POSTGRES_DB:-nms_dev}"
+    ports:
+      - "${DEV_POSTGRES_PORT:-55434}:5432"
+    volumes:
+      - nms-pgdata-dev:/var/lib/postgresql/data
+
+volumes:
+  nms-pgdata-dev:
+    name: nms-pgdata-dev

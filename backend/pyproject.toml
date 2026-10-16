@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nms-api"
+# Packaging metadata only (must be PEP 440). The served application version is
+# exclusively API_VERSION from the environment (backend/app/config.py).
+version = "0.1.0"
+description = "NMS Phase 1 API shell (health endpoints only, no tenant DB access)"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115,<0.117",
+  "uvicorn[standard]>=0.30,<0.35",
+]
+
+[project.optional-dependencies]
+test = [
+  "httpx>=0.27",
+  "pytest>=8",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*"]
