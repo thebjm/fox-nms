@@ -18,6 +18,11 @@ if not DBURL:
     print("DATABASE_URL must be set", file=sys.stderr)
     sys.exit(2)
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from stage11_guard import enforce as _stage11_enforce  # noqa: E402
+
+_stage11_enforce()
+
 PASS, FAIL = 0, 0
 
 
@@ -85,25 +90,19 @@ with psycopg.connect(DBURL, autocommit=True) as admin:
                 )[0]
                 assert n >= 1, f"{tbl} missing 1-day chunk interval"
 
-    def t_compression_config():
-        expect = {
-            "metric_if": "device_id",
-            "metric_host": "device_id",
-            "metric_sensor": "device_id",
-            "metric_icmp": "device_id",
-            "log_raw": "org_id,site_id",
-        }
+    def t_compression_disabled():
+        # Stage 11 amendment (owner-approved): compression is disabled on all
+        # five hypertables so RLS can be enabled; tests are release-blocking.
         with psycopg.connect(DBURL, autocommit=True) as c, c.cursor() as cur:
-            for tbl, seg in expect.items():
+            for tbl in TABLES_06:
                 row = q_one(
                     cur,
-                    "SELECT segmentby, orderby FROM timescaledb_information.hypertable_compression_settings "
-                    "WHERE hypertable = ('public.' || %s)::regclass",
+                    "SELECT compression_enabled FROM timescaledb_information.hypertables "
+                    "WHERE hypertable_schema='public' AND hypertable_name=%s",
                     (tbl,),
                 )
-                assert row is not None, f"{tbl} compression not configured"
-                assert row[0] == seg, f"{tbl} segmentby={row[0]!r} expected {seg!r}"
-                assert "time" in row[1] and "DESC" in row[1], f"{tbl} orderby={row[1]!r}"
+                assert row is not None, f"{tbl} missing from hypertables"
+                assert row[0] is False, f"{tbl} compression_enabled={row[0]!r}"
 
     def t_policy_jobs():
         with psycopg.connect(DBURL, autocommit=True) as c, c.cursor() as cur:
@@ -113,20 +112,20 @@ with psycopg.connect(DBURL, autocommit=True) as admin:
                     "SELECT count(*) FROM timescaledb_information.jobs WHERE hypertable_name=%s",
                     (tbl,),
                 )[0]
-                assert n == 2, f"{tbl} has {n} policy jobs (expected compression+retention)"
+                assert n == 1, f"{tbl} has {n} policy jobs (expected retention only)"
                 has_c = q_one(
                     cur,
                     "SELECT count(*) FROM timescaledb_information.jobs "
-                    "WHERE hypertable_name=%s AND config::text LIKE '%%compress%%'",
+                    "WHERE hypertable_name=%s AND proc_name='policy_compression'",
                     (tbl,),
                 )[0]
                 has_r = q_one(
                     cur,
                     "SELECT count(*) FROM timescaledb_information.jobs "
-                    "WHERE hypertable_name=%s AND config::text LIKE '%%drop%%'",
+                    "WHERE hypertable_name=%s AND proc_name='policy_retention'",
                     (tbl,),
                 )[0]
-                assert has_c >= 1 and has_r >= 1, f"{tbl} policies misregistered"
+                assert has_c == 0 and has_r == 1, f"{tbl} policies misregistered"
 
     def t_indexes():
         with psycopg.connect(DBURL, autocommit=True) as c, c.cursor() as cur:
@@ -155,8 +154,8 @@ with psycopg.connect(DBURL, autocommit=True) as admin:
     check("metric_defs deferred (absent as decided)", t_metric_defs_deferred)
     check("all 5 are hypertables", t_hypertables)
     check("1-day chunk intervals", t_chunks_1day)
-    check("compression segmentby/orderby configured", t_compression_config)
-    check("compression+retention jobs registered", t_policy_jobs)
+    check("compression disabled (Stage 11 amendment)", t_compression_disabled)
+    check("retention jobs registered (no compression jobs)", t_policy_jobs)
     check("lookup + GIN indexes present", t_indexes)
     check("tsv trigger unrestricted", t_tsv_trigger_unrestricted)
 
@@ -341,8 +340,9 @@ with psycopg.connect(DBURL, autocommit=True) as admin:
         with psycopg.connect(DBURL, autocommit=True) as c, c.cursor() as cur:
             try:
                 cur.execute("CREATE UNIQUE INDEX h06_neg_uniq ON metric_if (device_id, metric)")
-            except psycopg.errors.FeatureNotSupported as e:
-                assert "hypertable" in str(e), str(e)
+            except psycopg.errors.DatabaseError as e:
+                msg = str(e).lower()
+                assert "unique index" in msg or "hypertable" in msg, str(e)
             else:
                 raise AssertionError("UNIQUE on hypertable accepted")
 

@@ -306,7 +306,7 @@ Remaining tables follow §1-7 definitions with identical FK/ON DELETE/RLS templa
 08_discovery_topo.sql (runs, hosts, links + NULL-dup guard, history, arp/mac, failures)
 09_users_security.sql (users, roles, permissions, user_roles + org trigger, sessions, tokens, audit_log)
 10_ops.sql (pollers, dlq_entries, worker_sites view)
-11_rls.sql (ENABLE+FORCE + per-op policies + set_tenant + REVOKE, rerunnable)
+11_rls.sql (ENABLE+FORCE + per-op policies + set_tenant + REVOKE, rerunnable; amended per STAGE_11_DECISION_RECORD §1: compression disabled on the five hypertables + chunk ACL enforcement)
 12_aggregates.sql (continuous aggregates _v1 + policies, backfill checkpoint)
 ```
 

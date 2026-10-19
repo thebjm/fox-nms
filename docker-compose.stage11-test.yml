@@ -1,0 +1,35 @@
+name: nms-stage11-test
+
+# Stage 11 isolated disposable test environment.
+# Shares NOTHING with docker-compose.db-test.yml (nms_test / 55433 /
+# nms-db-test / nms-pgdata-test). Bring up/down only through
+# scripts/stage11-test-up.sh, which runs the fail-closed preflight first.
+services:
+  db-stage11:
+    image: timescale/timescaledb:2.15.3-pg16
+    container_name: nms-db-stage11
+    restart: "no"
+    environment:
+      POSTGRES_USER: "${POSTGRES_USER:-nms}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-stage11-test-only-change-me}"
+      POSTGRES_DB: "${POSTGRES_DB:-nms_stage11_test}"
+      # Timescale telemetry off for disposable test env
+      TIMESCALEDB_TELEMETRY: "off"
+    ports:
+      - "${STAGE11_POSTGRES_PORT:-55434}:5432"
+    volumes:
+      - pgdata-stage11:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-nms} -d $${POSTGRES_DB:-nms_stage11_test}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    tmpfs:
+      - /tmp
+    # Disposable: do not use in production. Destroy with:
+    #   scripts/stage11-test-up.sh down
+
+volumes:
+  pgdata-stage11:
+    name: nms-pgdata-stage11

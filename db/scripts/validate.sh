@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Static validation for migrations 01-10. No DB required for most checks.
+# Static validation for migrations 01-11. No DB required for most checks.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MIG="$ROOT/db/migrations"
@@ -63,5 +63,22 @@ if grep -q "CREATE OR REPLACE VIEW dlq_by_stream AS" "$MIG/10_ops.sql"; then ech
 if grep -q "CONSTRAINT pollers_org_site_id_uniq" "$MIG/10_ops.sql"; then echo "FAIL: redundant pollers composite unique present"; fail=1; else echo "OK: no redundant pollers composite unique"; fi
 if grep -vE '^\s*--' "$MIG/10_ops.sql" | grep -qiE "CREATE POLICY|ENABLE ROW LEVEL SECURITY|CREATE[^;]*TRIGGER|CREATE[^;]*FUNCTION|create_hypertable|CREATE TABLE[^;]*metric_defs|INSERT INTO schema_migrations|COMMIT|ROLLBACK"; then echo "FAIL: out-of-scope objects in 10"; fail=1; else echo "OK: 10 scope locked (no triggers/functions/RLS/ledger)"; fi
 if grep -q "REVOKE ALL ON dlq_entries" "$MIG/10_ops.sql" && grep -q "GRANT SELECT, INSERT ON dlq_entries TO app_role, svc_ingest" "$MIG/10_ops.sql"; then echo "OK: DLQ least-privilege grants"; else echo "FAIL: DLQ grants"; fail=1; fi
+
+echo "== stage 11 gates =="
+M11="$MIG/11_rls.sql"
+if [ -f "$M11" ]; then
+  for s in "11_rls" "CREATE SCHEMA IF NOT EXISTS app_tenant" "app_tenant.build_canonical" "app_tenant.validate_context" "app_tenant.set_tenant" "public.hmac" "ENABLE ROW LEVEL SECURITY" "FORCE ROW LEVEL SECURITY" "app_crypto.signing_keys" "app_tenant.enforce_chunk_acls" "SET (timescaledb.compress = false)" "remove_compression_policy" "security_invoker = true" "app_auth.lookup_identity" "app_auth.lookup_session" "app_auth.lookup_api_token"; do
+    if grep -q -- "$s" "$M11"; then echo "OK: 11 contains: $s"; else echo "FAIL: 11 missing: $s"; fail=1; fi
+  done
+  if grep -qE '07687aeda4d0a3b14f479784532a99a911db48ba3f73c75258257773e8593bf7|000102030405060708090a0b0c0d0e0f|ak-00000000-0000-0000-0000-000000000001' "$M11"; then
+    echo "FAIL: test key/digest/vector material present in 11"; fail=1
+  else
+    echo "OK: no test key/digest/vector in 11"
+  fi
+  if grep -q "PLATFORM AMENDMENT" "$M11"; then echo "OK: platform amendment documented"; else echo "FAIL: platform amendment note"; fail=1; fi
+  if grep -vE '^\s*--' "$M11" | grep -qiE "DROP[[:space:]]+(TABLE|SCHEMA|DATABASE)|TRUNCATE"; then echo "FAIL: destructive DDL in 11"; fail=1; else echo "OK: no destructive DDL in 11"; fi
+else
+  echo "FAIL: 11_rls.sql missing"; fail=1
+fi
 
 exit $fail

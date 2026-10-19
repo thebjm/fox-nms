@@ -103,7 +103,7 @@ Roadmap change: P1 now = SNMP/ICMP + syslog/trap + threshold/email + dashboard +
 Scale: 500 devices, 15k interfaces, 100 Windows hosts included. SNMP 5-min, ICMP 60s core, WinRM OS 5-min / eventlog 15-min.
 Throughput: ~90k interface series × 6 counters = 540k points/300s ≈ 1800 pts/min avg ≈ 30/s sustained SNMP; with host/sensor + retries design for 500 metrics/s sustained, 2000/s peak. ICMP 500/60 ≈ 9/s. WinRM ~0.4 jobs/s avg, 40 concurrent max.
 Latency: dashboard 24h graph p95 <2s (downsampled), live WS throttle 2s, poll_lag alert >2 intervals, queue depth alert >1000.
-Retention: metrics raw 14d, 5-min 90d, hourly 1y (continuous aggregates, compress after 7d); logs/traps 30d full-text; configs full history (text, dedup by hash).
+Retention: metrics raw 14d, 5-min 90d, hourly 1y (continuous aggregates); logs/traps 30d full-text; configs full history (text, dedup by hash). Stage 11 amendment: Timescale compression is disabled on the five raw hypertables to enable RLS (see `docs/STAGE_11_DECISION_RECORD.md` §1); retention policies unchanged.
 Resources V1 min: 4vCPU / 16GB / 100GB SSD (corrects 4GB claim). PG shared buffer 25%, Timescale compression on. Load test to 2× (1000 devices sim, <0.1% poll loss, chaos kill-poller → requeue via XAUTOCLAIM).
 Exit: 500-device sim passes + 100-device real mix + dashboard SLO + email on down/high-util.
 

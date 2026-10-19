@@ -16,6 +16,18 @@ if not DBURL:
     print("DATABASE_URL must be set", file=sys.stderr)
     sys.exit(2)
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from stage11_guard import enforce as _stage11_enforce  # noqa: E402
+from tenant_harness import (  # noqa: E402
+    API_ROLE,
+    admin_cursor,
+    provision_org,
+    q_one as h_one,
+    tenant_cursor,
+)
+
+_stage11_enforce()
+
 PASS, FAIL = 0, 0
 
 def check(name, fn):
@@ -350,13 +362,11 @@ with psycopg.connect(DBURL, autocommit=True) as admin:
                 cur.execute("RESET ROLE")
 
     def t_metadata_allowed():
-        with psycopg.connect(DBURL, autocommit=True) as c, c.cursor() as cur:
-            cur.execute("SET ROLE app_role")
-            try:
-                rows = q_one(cur, "SELECT count(*) FROM credentials WHERE org_id = %s", (str(org_id),))
-                assert rows[0] >= 1, "metadata not readable"
-            finally:
-                cur.execute("RESET ROLE")
+        with admin_cursor() as cur:
+            provision_org(cur, org_id)
+        with tenant_cursor(API_ROLE, org_id) as cur:
+            rows = h_one(cur, "SELECT count(*) FROM credentials WHERE org_id = %s", (str(org_id),))
+            assert rows[0] >= 1, "metadata not readable"
 
     def t_audit_append_only():
         with psycopg.connect(DBURL, autocommit=True) as c, c.cursor() as cur:

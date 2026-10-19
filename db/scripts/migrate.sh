@@ -1,18 +1,25 @@
 #!/usr/bin/env bash
-# NMS migration runner — stages 01-10 only. Forward-only, plain SQL.
+# NMS migration runner — stages 01-11. Forward-only, plain SQL.
 # Holds ONE PostgreSQL advisory lock for the entire run in a SINGLE psql
 # session (lock survives per-file BEGIN/COMMIT because pg_advisory_lock is
 # session-level, not xact-level). Fails on checksum drift. No downgrades.
 # Already-applied versions with matching checksums are SKIPPED (SQL not
 # re-executed); drift still fails.
+#
+# Stage 11: migrations apply ONLY to the isolated nms_stage11_test target.
+# The mandatory preflight below has no bypass and refuses the shared
+# nms_test / 55433 environment (see db/scripts/stage11-preflight.sh).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MIG_DIR="${MIGRATIONS_DIR:-$ROOT/db/migrations}"
-FILES=("01_extensions_roles.sql" "02_base.sql" "03_inventory.sql" "04_credentials.sql" "05_jobs_registry.sql" "06_hypertables.sql" "07_events_alerts.sql" "08_discovery_topo.sql" "09_users_security.sql" "10_ops.sql")
-LOCK_KEY="nms-migrations-01-09"
+FILES=("01_extensions_roles.sql" "02_base.sql" "03_inventory.sql" "04_credentials.sql" "05_jobs_registry.sql" "06_hypertables.sql" "07_events_alerts.sql" "08_discovery_topo.sql" "09_users_security.sql" "10_ops.sql" "11_rls.sql")
+LOCK_KEY="nms-migrations-01-11"
 
-: "${DATABASE_URL:?DATABASE_URL must be set (see .env.db-test.example)}"
+"$ROOT/db/scripts/stage11-preflight.sh" \
+  --env-file "${STAGE11_ENV_FILE:-$ROOT/.env.stage11-test}" --phase full
+
+: "${DATABASE_URL:?DATABASE_URL must be set (see .env.stage11-test.example)}"
 PSQL_CMD="${PSQL_CMD:-psql}"
 command -v "${PSQL_CMD%% *}" >/dev/null || { echo "psql client not found: $PSQL_CMD" >&2; exit 1; }
 command -v sha256sum >/dev/null || { echo "sha256sum not found" >&2; exit 1; }

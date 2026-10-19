@@ -23,6 +23,12 @@ if not DBURL:
     print("DATABASE_URL must be set", file=sys.stderr)
     sys.exit(2)
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from stage11_guard import enforce as _stage11_enforce  # noqa: E402
+from tenant_harness import API_ROLE, admin_cursor, provision_org, tenant_cursor  # noqa: E402
+
+_stage11_enforce()
+
 PASS, FAIL = 0, 0
 
 
@@ -869,16 +875,24 @@ with psycopg.connect(DBURL, autocommit=True) as admin:
                     cur.execute("RESET ROLE")
             cur.execute("SET ROLE app_role")
             try:
-                cur.execute("SELECT notification_outbox_recover()")
-                cur.fetchone()
-                cur.execute("INSERT INTO events (org_id, site_id, source, severity, dedup_key, first_seen_at, "
-                            "last_seen_at, dedup_minute, message) VALUES (%s,%s,'poller','info',%s,%s,%s,%s,'g')",
-                            (str(org_id), str(site_id), f"grant-{UID}", "2026-05-05 05:05:05+00",
-                             "2026-05-05 05:05:05+00", "2026-05-05 05:05:00+00"))
+                try:
+                    cur.execute("SELECT notification_outbox_recover()")
+                    cur.fetchone()
+                except pgerr.InsufficientPrivilege:
+                    pass
+                else:
+                    raise AssertionError("notification_outbox_recover() executable by app_role")
             finally:
                 cur.execute("RESET ROLE")
+        with admin_cursor() as cur:
+            provision_org(cur, org_id, (site_id,))
+        with tenant_cursor(API_ROLE, org_id) as cur:
+            cur.execute("INSERT INTO events (org_id, site_id, source, severity, dedup_key, first_seen_at, "
+                        "last_seen_at, dedup_minute, message) VALUES (%s,%s,'poller','info',%s,%s,%s,%s,'g')",
+                        (str(org_id), str(site_id), f"grant-{UID}", "2026-05-05 05:05:05+00",
+                         "2026-05-05 05:05:05+00", "2026-05-05 05:05:00+00"))
 
-    check("role grants intact + fn EXECUTE", t_role_grants)
+    check("role grants intact + recover revoked", t_role_grants)
 
     # H. precedent / deferrals ----------------------------------------------
     def t_deferrals_intact():

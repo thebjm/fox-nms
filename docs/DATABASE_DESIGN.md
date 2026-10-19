@@ -226,7 +226,7 @@ Per Rev.4 §8 with G9 casts (`'{}'::INET[]`, `'{}'::TEXT[]`), plus missing `devi
 08_discovery_topo.sql (runs, hosts, links + nosrc guard, history, arp/mac BRIN, failures)
 09_users_security.sql (users, roles, permissions, user_roles + org trigger, sessions, tokens, audit_log + REVOKE)
 10_ops.sql (pollers, worker_sites view, dlq_entries + view)
-11_rls.sql (ENABLE+FORCE + per-op policies + set_tenant + REVOKE/GRANT, rerunnable)
+11_rls.sql (ENABLE+FORCE + per-op policies + set_tenant + REVOKE/GRANT, rerunnable; amended per STAGE_11_DECISION_RECORD §1: compression disabled on the five hypertables + chunk ACL enforcement)
 12_aggregates.sql (continuous aggregates _v1 + policies, backfill checkpoint)
 ```
 

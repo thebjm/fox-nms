@@ -18,6 +18,11 @@ if not DBURL:
     print("DATABASE_URL must be set", file=sys.stderr)
     sys.exit(2)
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from stage11_guard import enforce as _stage11_enforce  # noqa: E402
+
+_stage11_enforce()
+
 PASS, FAIL = 0, 0
 
 

@@ -24,6 +24,12 @@ if not DBURL:
     print("DATABASE_URL must be set", file=sys.stderr)
     sys.exit(2)
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from stage11_guard import enforce as _stage11_enforce  # noqa: E402
+from tenant_harness import API_ROLE, admin_cursor, provision_org, tenant_cursor  # noqa: E402
+
+_stage11_enforce()
+
 PASS, FAIL = 0, 0
 
 
@@ -135,8 +141,12 @@ with psycopg.connect(DBURL, autocommit=True) as admin:
         cur = admin.cursor()
         assert q_one(cur, "SELECT count(*) FROM pg_tables WHERE schemaname='public' "
                           "AND tablename='metric_defs'")[0] == 0, "metric_defs placeholder created"
-        assert q_one(cur, "SELECT count(*) FROM pg_proc WHERE proname='set_tenant'")[0] == 0, "set_tenant early"
-        assert q_one(cur, "SELECT count(*) FROM pg_policies WHERE schemaname='public'")[0] == 0, "RLS early"
+        has11 = q_one(cur, "SELECT count(*) FROM schema_migrations WHERE version_num='11_rls'")[0] == 1
+        n11 = q_one(cur, "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace "
+                         "WHERE n.nspname='app_tenant' AND p.proname='set_tenant'")[0]
+        assert (n11 == 1) == has11, f"set_tenant presence must follow 11 applied={has11}"
+        n11 = q_one(cur, "SELECT count(*) FROM pg_policies WHERE schemaname='public'")[0]
+        assert (n11 > 0) == has11, f"RLS policy presence must follow 11 applied={has11}"
         n = q_one(cur, "SELECT count(*) FROM timescaledb_information.hypertables "
                        "WHERE hypertable_schema='public'")[0]
         assert n == 5, f"hypertables changed: {n}"
@@ -422,15 +432,14 @@ with psycopg.connect(DBURL, autocommit=True) as admin:
 
     # H. privilege matrix ------------------------------------------------------
     def t_poller_privileges():
+        with admin_cursor() as cur:
+            provision_org(cur, org_id, (site_id,))
+        with tenant_cursor(API_ROLE, org_id) as cur:
+            pid = q_one(cur, "INSERT INTO pollers (org_id, site_id, worker_id) VALUES (%s,%s,%s) RETURNING id",
+                        (str(org_id), str(site_id), f"fp-{UID}-priv"))[0]
+            cur.execute("UPDATE pollers SET worker_id=%s WHERE id=%s", (f"fp-{UID}-priv2", str(pid)))
+            cur.execute("DELETE FROM pollers WHERE id=%s", (str(pid),))
         with psycopg.connect(DBURL, autocommit=True) as c, c.cursor() as cur:
-            cur.execute("SET ROLE app_role")
-            try:
-                pid = q_one(cur, "INSERT INTO pollers (org_id, site_id, worker_id) VALUES (%s,%s,%s) RETURNING id",
-                            (str(org_id), str(site_id), f"fp-{UID}-priv"))[0]
-                cur.execute("UPDATE pollers SET worker_id=%s WHERE id=%s", (f"fp-{UID}-priv2", str(pid)))
-                cur.execute("DELETE FROM pollers WHERE id=%s", (str(pid),))
-            finally:
-                cur.execute("RESET ROLE")
             cur.execute("SET ROLE svc_ingest")
             try:
                 q_one(cur, "SELECT count(*) FROM pollers")[0]

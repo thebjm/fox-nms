@@ -22,6 +22,19 @@ if not DBURL:
     print("DATABASE_URL must be set", file=sys.stderr)
     sys.exit(2)
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from stage11_guard import enforce as _stage11_enforce  # noqa: E402
+from tenant_harness import (  # noqa: E402
+    API_ROLE,
+    WORKER_ROLE,
+    admin_cursor,
+    provision_org,
+    raw_cursor,
+    tenant_cursor,
+)
+
+_stage11_enforce()
+
 PASS, FAIL = 0, 0
 
 
@@ -393,36 +406,39 @@ with psycopg.connect(DBURL, autocommit=True) as admin:
                         "VALUES ('system','rbac.grant','user_roles','z')")
 
     def t_audit_append_only():
-        with psycopg.connect(DBURL, autocommit=True) as c, c.cursor() as cur:
-            for role in ("app_role", "svc_ingest"):
-                cur.execute(f"SET ROLE {role}")
+        with admin_cursor() as cur:
+            provision_org(cur, org_id, (site_id,))
+            cur.execute("INSERT INTO audit_log (org_id, actor, action, object_type, object_id) "
+                        "VALUES (%s,'nms','x','t',%s)", (str(org_id), f"aao-{UID}"))
+        for role, site in ((API_ROLE, None), (WORKER_ROLE, site_id)):
+            with tenant_cursor(role, org_id, site) as cur:
+                cur.execute("INSERT INTO audit_log (org_id, actor, action, object_type, object_id) "
+                            "VALUES (%s,%s,'a','o','2')", (str(org_id), role))
                 try:
-                    cur.execute("INSERT INTO audit_log (actor, action, object_type, object_id) "
-                                "VALUES ('t','a','o','1')")
-                    try:
-                        cur.execute("UPDATE audit_log SET action='x' WHERE actor='t'")
-                        up = False
-                    except pgerr.InsufficientPrivilege:
-                        up = True
-                    try:
-                        cur.execute("DELETE FROM audit_log WHERE actor='t'")
-                        dele = False
-                    except pgerr.InsufficientPrivilege:
-                        dele = True
-                    assert up and dele, f"{role} write not blocked"
-                finally:
-                    cur.execute("RESET ROLE")
-            try:
-                cur.execute("UPDATE audit_log SET action='owned' WHERE actor='t'")
-                owu = False
-            except pgerr.RaiseException:
-                owu = True
-            try:
-                cur.execute("DELETE FROM audit_log WHERE actor='t'")
-                owd = False
-            except pgerr.RaiseException:
-                owd = True
-            assert owu and owd, "owner bypassed append-only"
+                    cur.execute("UPDATE audit_log SET action='x' WHERE object_id=%s", (f"aao-{UID}",))
+                    up = False
+                except (pgerr.RaiseException, pgerr.InsufficientPrivilege):
+                    up = True
+                assert up, f"{role} UPDATE not blocked"
+        for role, site in ((API_ROLE, None), (WORKER_ROLE, site_id)):
+            with tenant_cursor(role, org_id, site) as cur:
+                try:
+                    cur.execute("DELETE FROM audit_log WHERE object_id=%s", (f"aao-{UID}",))
+                    dele = False
+                except (pgerr.RaiseException, pgerr.InsufficientPrivilege):
+                    dele = True
+                assert dele, f"{role} DELETE not blocked"
+        with admin_cursor() as cur:
+            for stmt, params in (
+                ("UPDATE audit_log SET action='owned' WHERE object_id=%s", (f"aao-{UID}",)),
+                ("DELETE FROM audit_log WHERE object_id=%s", (f"aao-{UID}",)),
+            ):
+                try:
+                    cur.execute(stmt, params)
+                    blocked = False
+                except pgerr.RaiseException:
+                    blocked = True
+                assert blocked, "owner bypassed append-only"
 
     # G. acked_by completion --------------------------------------------------------------
     def t_acked_completion():
@@ -473,52 +489,51 @@ with psycopg.connect(DBURL, autocommit=True) as admin:
 
     # H. grants (least-privilege matrix) -----------------------------------------------------
     def t_least_privilege():
-        with psycopg.connect(DBURL, autocommit=True) as c, c.cursor() as cur:
-            cur.execute("SET ROLE app_role")
+        def denied(cur, stmt, params=None):
+            cur.execute("SAVEPOINT sp_lp")
             try:
-                cur.execute("SELECT id, email FROM users LIMIT 1")
-                cur.fetchall()
-                try:
-                    cur.execute("SELECT password_hash FROM users LIMIT 1")
-                    cur.fetchall()
-                    leak = False
-                except pgerr.InsufficientPrivilege:
-                    leak = True
-                assert leak, "app_role can SELECT password_hash"
-                cur.execute("INSERT INTO sessions (user_id, refresh_hash, expires_at) VALUES (%s,%s,now()+INTERVAL '7 days')",
-                            (str(uA_id), "zz" * 32))
-                try:
-                    cur.execute("SELECT refresh_hash FROM sessions LIMIT 1")
-                    cur.fetchall()
-                    leak2 = False
-                except pgerr.InsufficientPrivilege:
-                    leak2 = True
-                assert leak2, "app_role can SELECT refresh_hash"
-                cur.execute("INSERT INTO audit_log (actor, action, object_type, object_id) VALUES ('g','a','o','1')")
+                cur.execute(stmt, params)
+            except pgerr.InsufficientPrivilege:
+                cur.execute("ROLLBACK TO SAVEPOINT sp_lp")
+                return True
             finally:
-                cur.execute("RESET ROLE")
-            cur.execute("SET ROLE svc_ingest")
+                cur.execute("RELEASE SAVEPOINT sp_lp")
+            return False
+
+        with admin_cursor() as cur:
+            provision_org(cur, org_id, (site_id,))
+        with tenant_cursor(API_ROLE, org_id) as cur:
+            cur.execute("SELECT id, email FROM users LIMIT 1")
+            cur.fetchall()
+            assert denied(cur, "SELECT password_hash FROM users LIMIT 1"), "app_role can SELECT password_hash"
+            cur.execute("INSERT INTO sessions (user_id, refresh_hash, expires_at) VALUES (%s,%s,now()+INTERVAL '7 days')",
+                        (str(uA_id), "zz" * 32))
+            assert denied(cur, "SELECT refresh_hash FROM sessions LIMIT 1"), "app_role can SELECT refresh_hash"
+            cur.execute("INSERT INTO audit_log (org_id, actor, action, object_type, object_id) "
+                        "VALUES (%s,'nms_api','g','o','1')", (str(org_id),))
+        with raw_cursor(WORKER_ROLE) as cur:
             try:
                 cur.execute("SELECT id, email FROM users LIMIT 1")
-                cur.fetchall()
-                try:
-                    cur.execute("INSERT INTO users (org_id, email, password_hash) VALUES (%s,%s,%s)",
-                                (str(org_id), f"svc-{UID}@e.com", "$argon2id$h"))
-                    w = False
-                except pgerr.InsufficientPrivilege:
-                    w = True
-                assert w, "svc_ingest can INSERT users"
-                try:
-                    cur.execute("SELECT count(*) FROM sessions")
-                    cur.fetchone()
-                    s = False
-                except pgerr.InsufficientPrivilege:
-                    s = True
-                assert s, "svc_ingest can read sessions"
-                cur.execute("SELECT count(*) FROM roles")
+                u_sel = False
+            except pgerr.InsufficientPrivilege:
+                u_sel = True
+            assert u_sel, "svc_ingest can SELECT users (Stage 11 locks auth tables to app_role)"
+            try:
+                cur.execute("INSERT INTO users (org_id, email, password_hash) VALUES (%s,%s,%s)",
+                            (str(org_id), f"svc-{UID}@e.com", "$argon2id$h"))
+                w = False
+            except pgerr.InsufficientPrivilege:
+                w = True
+            assert w, "svc_ingest can INSERT users"
+            try:
+                cur.execute("SELECT count(*) FROM sessions")
                 cur.fetchone()
-            finally:
-                cur.execute("RESET ROLE")
+                s = False
+            except pgerr.InsufficientPrivilege:
+                s = True
+            assert s, "svc_ingest can read sessions"
+            cur.execute("SELECT count(*) FROM roles")
+            cur.fetchone()
 
     check("least-privilege grant matrix", t_least_privilege)
 
@@ -543,8 +558,12 @@ with psycopg.connect(DBURL, autocommit=True) as admin:
             nvw = q_one(cur, "SELECT count(*) FROM pg_views WHERE schemaname='public' "
                              "AND viewname='worker_sites'")[0]
             assert (nvw == 1) == has10, f"worker_sites presence must follow 10 applied={has10}"
-            assert q_one(cur, "SELECT count(*) FROM pg_proc WHERE proname='set_tenant'")[0] == 0, "set_tenant early"
-            assert q_one(cur, "SELECT count(*) FROM pg_policies WHERE schemaname='public'")[0] == 0, "RLS early"
+            has11 = q_one(cur, "SELECT count(*) FROM schema_migrations WHERE version_num='11_rls'")[0] == 1
+            n11 = q_one(cur, "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace "
+                             "WHERE n.nspname='app_tenant' AND p.proname='set_tenant'")[0]
+            assert (n11 == 1) == has11, f"set_tenant presence must follow 11 applied={has11}"
+            n11 = q_one(cur, "SELECT count(*) FROM pg_policies WHERE schemaname='public'")[0]
+            assert (n11 > 0) == has11, f"RLS policy presence must follow 11 applied={has11}"
             n = q_one(cur, "SELECT count(*) FROM timescaledb_information.hypertables "
                            "WHERE hypertable_schema='public'")[0]
             assert n == 5, f"hypertables changed: {n}"
