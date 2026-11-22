@@ -1,0 +1,37 @@
+name: nms-stage12-test
+
+# Stage 12 isolated disposable test environment.
+# This stack is self-contained and must only be controlled through
+# scripts/stage12-test-up.sh, which runs the fail-closed preflight first.
+services:
+  db-stage12-test:
+    image: timescale/timescaledb:2.15.3-pg16
+    container_name: nms-db-stage12-test
+    restart: "no"
+    labels:
+      com.docker.compose.project: "nms-stage12-test"
+      com.docker.compose.service: "db-stage12-test"
+    environment:
+      POSTGRES_USER: "${POSTGRES_USER:?set POSTGRES_USER}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set a unique non-placeholder POSTGRES_PASSWORD}"
+      POSTGRES_DB: "${POSTGRES_DB:?set POSTGRES_DB}"
+      TIMESCALEDB_TELEMETRY: "off"
+    ports:
+      - "127.0.0.1:55436:5432"
+    volumes:
+      - pgdata-stage12-test:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER:?set POSTGRES_USER}\" -d \"$${POSTGRES_DB:?set POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    tmpfs:
+      - /tmp
+
+volumes:
+  pgdata-stage12-test:
+    name: nms-pgdata-stage12-test
+    labels:
+      com.docker.compose.project: "nms-stage12-test"
+      com.docker.compose.volume: "pgdata-stage12-test"

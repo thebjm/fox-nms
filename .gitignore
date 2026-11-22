@@ -5,3 +5,17 @@ __pycache__/
 node_modules/
 frontend/dist/
 .env.stage11-test
+.env.stage12-test
+.env.s12gate2
+.s12gate2-pgpass-*
+.tmp-s12gate2-migrate-*
+.s12gate2-evidence/
+.s12gate2-approval-ledger.jsonl
+.s12gate2-approval-ledger.lock
+.stage12-migration12-approval
+.stage11-pgpass-*
+.stage12-pgpass-*
+.stage11-inputs-*
+.stage12-inputs-*
+.tmp-nms-migrate-*
+backend/.venv/

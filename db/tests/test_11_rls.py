@@ -386,11 +386,18 @@ def t_savepoint_replay():
 
 def t_rls_metadata():
     with admin_cursor() as cur:
+        target = os.environ.get("NMS_TEST_TARGET", "stage11")
+        expected = 12 if target == "stage12" else 11
         n = q_one(cur, "SELECT count(*) FROM schema_migrations")[0]
-        assert n == 11, f"schema_migrations has {n}"
+        assert n == expected, f"schema_migrations has {n}, expected {expected}"
         row = q_one(cur, "SELECT checksum FROM schema_migrations WHERE version_num='11_rls'")
         digest = hashlib.sha256((ROOT / "db" / "migrations" / "11_rls.sql").read_bytes()).hexdigest()
         assert row[0] == digest[:len(row[0])], f"11_rls checksum drift: {row[0]} != {digest}"
+        if target == "stage12":
+            row = q_one(cur, "SELECT checksum FROM schema_migrations WHERE version_num='12_aggregates'")
+            digest = hashlib.sha256((ROOT / "db" / "migrations" / "12_aggregates.sql").read_bytes()).hexdigest()
+            assert row is not None, "12_aggregates is not recorded"
+            assert row[0] == digest[:len(row[0])], f"12_aggregates checksum drift: {row[0]} != {digest}"
         force_expected = {"users", "sessions", "api_tokens", "audit_log"}
         for tbl in ("organizations", "sites", "devices", "interfaces", "credentials", "metric_host",
                     "users", "sessions", "api_tokens", "audit_log", "user_roles"):

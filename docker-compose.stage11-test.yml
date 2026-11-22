@@ -10,17 +10,17 @@ services:
     container_name: nms-db-stage11
     restart: "no"
     environment:
-      POSTGRES_USER: "${POSTGRES_USER:-nms}"
-      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-stage11-test-only-change-me}"
-      POSTGRES_DB: "${POSTGRES_DB:-nms_stage11_test}"
+      POSTGRES_USER: "${POSTGRES_USER:?set POSTGRES_USER}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set a unique non-placeholder POSTGRES_PASSWORD}"
+      POSTGRES_DB: "${POSTGRES_DB:?set POSTGRES_DB}"
       # Timescale telemetry off for disposable test env
       TIMESCALEDB_TELEMETRY: "off"
     ports:
-      - "${STAGE11_POSTGRES_PORT:-55434}:5432"
+      - "127.0.0.1:55434:5432"
     volumes:
       - pgdata-stage11:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-nms} -d $${POSTGRES_DB:-nms_stage11_test}"]
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER:?set POSTGRES_USER}\" -d \"$${POSTGRES_DB:?set POSTGRES_DB}\""]
       interval: 5s
       timeout: 5s
       retries: 20

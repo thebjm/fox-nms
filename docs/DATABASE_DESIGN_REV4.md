@@ -307,8 +307,33 @@ Remaining tables follow §1-7 definitions with identical FK/ON DELETE/RLS templa
 09_users_security.sql (users, roles, permissions, user_roles + org trigger, sessions, tokens, audit_log)
 10_ops.sql (pollers, dlq_entries, worker_sites view)
 11_rls.sql (ENABLE+FORCE + per-op policies + set_tenant + REVOKE, rerunnable; amended per STAGE_11_DECISION_RECORD §1: compression disabled on the five hypertables + chunk ACL enforcement)
-12_aggregates.sql (continuous aggregates _v1 + policies, backfill checkpoint)
+12_aggregates.sql (continuous aggregates _v1, backfill checkpoint; refresh policies are registered outside migrations)
 ```
+
+Stage 12 implementation notes:
+
+- SQL identifiers are `metric_if_5m_v1`, `metric_host_5m_v1`,
+  `metric_sensor_5m_v1`, `metric_if_1h_v1`, `metric_host_1h_v1`, and
+  `metric_sensor_1h_v1`; shortened names in older text are aliases (D1).
+- Aggregates are created `WITH NO DATA` and have
+  `timescaledb.materialized_only = true`. Bounded refresh policies are
+  registered by `db/scripts/stage12-refresh-policies.sh` outside an explicit
+  transaction (D2).
+- Migration `12` adds no custom aggregate indexes. Record the actual
+  TimescaleDB default index inventory during verification before proposing
+  any evidence-backed index (D6).
+- Refresh and backfill run as the dedicated LOGIN aggregate owner
+  `app_tenant_cagg_owner` via `SET ROLE`; it owns the caggs/materializations
+  and reads raw sources through role-specific RLS policies. `app_tenant_owner`
+  remains NOLOGIN and gets only view `SELECT`. No broad default privilege is
+  granted to tenant roles. Backfill checkpoints grant the dedicated owner only
+  `SELECT`/`INSERT`. Future raw/aggregate chunk behavior and any required
+  internal-schema `CREATE` remain verification blockers (D5).
+- `app_tenant.metric_if_counter_rate_query` is the approved end-to-end
+  counter-rate caller; `public.metric_counter_rate` is revoked from
+  `svc_ingest` (D8/D10).
+- Migrations `01`–`11` remain frozen and the historical advisory-lock key
+  remains `nms-migrations-01-11` (D4/D7).
 
 ## 10. Schema Test Checklist (CI must-pass, pg:16 + timescaledb:2.x)
 

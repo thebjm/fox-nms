@@ -1,0 +1,32 @@
+name: nms-stage12-iso-a
+
+# Stage 12 isolated A/B test harness configuration — Environment A
+# Design-only file. Do not start containers without separate authorization.
+# This configuration is isolated and must not be used for production or shared resources.
+
+services:
+  db-stage12-iso-a:
+    image: timescale/timescaledb:2.15.3-pg16
+    container_name: nms-db-stage12-iso-a
+    restart: "no"
+    environment:
+      POSTGRES_USER: "${POSTGRES_USER:?set POSTGRES_USER}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set a unique non-placeholder POSTGRES_PASSWORD}"
+      POSTGRES_DB: "${POSTGRES_DB:?set POSTGRES_DB}"
+      TIMESCALEDB_TELEMETRY: "off"
+    ports:
+      - "127.0.0.1:55436:5432"
+    volumes:
+      - pgdata-stage12-iso-a:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER:?set POSTGRES_USER}\" -d \"$${POSTGRES_DB:?set POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    tmpfs:
+      - /tmp
+
+volumes:
+  pgdata-stage12-iso-a:
+    name: nms-pgdata-stage12-iso-a

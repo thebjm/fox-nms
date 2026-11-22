@@ -1,0 +1,11 @@
+# Approved Stage 12 test manifest.
+# One flat Python filename per line, relative to db/tests.
+# Blank lines and comments are ignored.
+#
+# Each entry runs in a fresh stage12_bootstrap.py process and must enforce
+# stage12_guard before importing a database driver.
+test_12_aggregates.py
+test_12_backfill.py
+test_12_backfill_executor.py
+test_12_counter_rate.py
+test_12_refresh_policy.py

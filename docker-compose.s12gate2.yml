@@ -1,0 +1,43 @@
+name: nms-s12gate2
+
+services:
+  db-s12gate2:
+    image: timescale/timescaledb:2.15.3-pg16
+    container_name: nms-db-s12gate2
+    restart: "no"
+    labels:
+      com.docker.compose.project: "nms-s12gate2"
+      com.docker.compose.service: "db-s12gate2"
+    environment:
+      POSTGRES_USER: "${POSTGRES_USER:?set POSTGRES_USER}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set a unique non-placeholder POSTGRES_PASSWORD}"
+      POSTGRES_DB: "${POSTGRES_DB:?set POSTGRES_DB}"
+      TIMESCALEDB_TELEMETRY: "off"
+    ports:
+      - "127.0.0.1:55437:5432"
+    volumes:
+      - pgdata-s12gate2:/var/lib/postgresql/data
+    networks:
+      - s12gate2
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER:?set POSTGRES_USER}\" -d \"$${POSTGRES_DB:?set POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    tmpfs:
+      - /tmp
+
+volumes:
+  pgdata-s12gate2:
+    name: nms-pgdata-s12gate2
+    labels:
+      com.docker.compose.project: "nms-s12gate2"
+      com.docker.compose.volume: "pgdata-s12gate2"
+
+networks:
+  s12gate2:
+    name: nms-s12gate2_default
+    labels:
+      com.docker.compose.project: "nms-s12gate2"
+      com.docker.compose.network: "s12gate2"
