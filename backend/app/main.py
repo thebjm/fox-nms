@@ -5,6 +5,7 @@ No tenant-table access, no authentication, no database clients.
 JWT authentication is wired into customer-facing API routes only.
 Health, readiness and metrics endpoints remain publicly accessible.
 """
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Query, Depends, Header
 from typing import Optional
 import jwt as jwt_lib
@@ -15,6 +16,17 @@ from fastapi.encoders import jsonable_encoder
 from .config import settings
 from .devices import Device, DeviceListResponse, DeviceDetailsResponse, devices
 from .auth import verify_token
+from . import db
+
+
+@asynccontextmanager
+async def lifespan(application: FastAPI):
+    """Manage the optional database pool without changing Phase 1 endpoints."""
+    db.init_pool()
+    try:
+        yield
+    finally:
+        db.close_pool()
 
 
 app = FastAPI(
@@ -23,6 +35,7 @@ app = FastAPI(
     docs_url="/api/docs",
     openapi_url="/api/openapi.json",
     redoc_url=None,
+    lifespan=lifespan,
 )
 
 app.add_middleware(

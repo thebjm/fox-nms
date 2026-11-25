@@ -1,4 +1,8 @@
-"""Phase 1 configuration: environment-only, no secrets, no database."""
+"""Phase 1 configuration: environment-only, secrets never logged.
+
+Database mode is opt-in.  DATABASE_ENABLED defaults to false so the
+existing no-database Phase 1 workflow is preserved.
+"""
 
 import os
 from pathlib import Path
@@ -6,6 +10,19 @@ from dataclasses import dataclass, field
 
 # Base directory resolved from the repository root (two levels up from this file)
 _BASE_DIR = Path(__file__).resolve().parent.parent.parent
+
+def _database_enabled() -> bool:
+    """Parse DATABASE_ENABLED strictly. Invalid values fail closed at load time."""
+    raw = os.environ.get("DATABASE_ENABLED")
+    if raw is None:
+        return False
+    value = raw.strip().lower()
+    if value == "true":
+        return True
+    if value == "false":
+        return False
+    raise ValueError("DATABASE_ENABLED must be 'true' or 'false'")
+
 
 # Never store secrets in code.  All values are read from environment variables
 # with sensible defaults.  Production secrets (signing keys, passwords) must be
@@ -34,6 +51,14 @@ class Settings:
     #: provides strong resistance against brute‑force attacks while staying
     #: within typical CPU constraints for an authentication use‑case.
     password_hash_iterations: int = 12
+
+    # Database infrastructure is disabled by default.  These fields control
+    # connection-pool infrastructure only; no schema or table access is implied.
+    # repr=False keeps credentials out of accidental logging of Settings.
+    database_enabled: bool = field(default_factory=_database_enabled)
+    database_url: str = field(default_factory=lambda: os.environ.get("DATABASE_URL", ""), repr=False)
+    db_pool_min_size: int = 1
+    db_pool_max_size: int = 10
 
 
 # -----------------------------------------------------------------

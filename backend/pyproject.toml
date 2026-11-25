@@ -12,6 +12,8 @@ dependencies = [
   "uvicorn[standard]>=0.30,<0.35",
   "bcrypt>=5.0",
   "pyjwt>=2.10",
+  "psycopg[binary]>=3.2,<4",
+  "psycopg-pool>=3.2,<4",
 ]
 optional-dependencies = { test = ["httpx>=0.27", "pytest>=8"] }
 
