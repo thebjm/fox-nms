@@ -12,6 +12,9 @@ validation boundary.  Account status is independently validated.
 
 from __future__ import annotations
 
+import gc
+import threading
+
 import pytest
 
 from app.authorization import (
@@ -31,6 +34,7 @@ from app.authorization import (
     AuthorizationDecision,
     UserPermission,
     check_permission,
+    _provenance_registry_size,
 )
 
 
@@ -2497,3 +2501,186 @@ def test_fix8_no_support_bypass() -> None:
     )
     result = check_permission(ctx, UserPermission.TENANT_ADMIN_READ_AUDIT_LOGS)
     assert result == AuthorizationDecision.DENY
+
+# -------------------------------------------------------------------------
+# Provenance registry security regression tests (registry identity fix)
+# -------------------------------------------------------------------------
+
+
+class _AdminProvider:
+    def get_membership(self, user_id: str, tenant_id: str):
+        return make_membership(
+            user_id=user_id,
+            tenant_id=tenant_id,
+            role=MembershipRole.TENANT_ADMIN,
+            status=MembershipStatus.ACTIVE,
+        )
+
+
+class _ActiveAccountProvider:
+    def get_account_status(self, user_id: str) -> AccountStatus:
+        return AccountStatus.ACTIVE
+
+
+def _fresh_admin_context() -> ValidatedAuthorizationContext:
+    ctx = validate_membership(
+        _AdminProvider(), _ActiveAccountProvider(), "user-001", "tenant-001"
+    )
+    assert ctx is not None
+    return ctx
+
+
+def test_provenance_registered_context_authorized() -> None:
+    """A context from validate_membership is authorized (baseline semantics)."""
+    ctx = _fresh_admin_context()
+    assert (
+        check_permission(ctx, UserPermission.TENANT_ADMIN_READ_RESOURCES)
+        == AuthorizationDecision.ALLOW
+    )
+
+
+def test_provenance_unregistered_context_denied() -> None:
+    """A directly constructed context with identical fields is denied."""
+    ctx = ValidatedAuthorizationContext(
+        user_id="user-001",
+        active_tenant_id="tenant-001",
+        membership_verified=True,
+        effective_role=MembershipRole.TENANT_ADMIN,
+        account_status=AccountStatus.ACTIVE,
+        membership_status=MembershipStatus.ACTIVE,
+    )
+    object.__setattr__(ctx, "_trusted", True)
+    assert (
+        check_permission(ctx, UserPermission.TENANT_ADMIN_READ_RESOURCES)
+        == AuthorizationDecision.DENY
+    )
+
+
+def test_provenance_forged_equal_valued_context_denied() -> None:
+    """An equal-valued copy cannot inherit a genuine context's provenance."""
+    genuine = _fresh_admin_context()
+    forged = ValidatedAuthorizationContext(
+        user_id=genuine.user_id,
+        active_tenant_id=genuine.active_tenant_id,
+        membership_verified=genuine.membership_verified,
+        effective_role=genuine.effective_role,
+        account_status=genuine.account_status,
+        membership_status=genuine.membership_status,
+    )
+    object.__setattr__(forged, "_trusted", True)
+    assert genuine == forged  # value equality must NOT grant authorization
+    assert (
+        check_permission(forged, UserPermission.TENANT_ADMIN_READ_RESOURCES)
+        == AuthorizationDecision.DENY
+    )
+    assert (
+        check_permission(genuine, UserPermission.TENANT_ADMIN_READ_RESOURCES)
+        == AuthorizationDecision.ALLOW
+    )
+
+
+def test_provenance_subclass_cannot_gain_permission() -> None:
+    """A subclass instance is never registered and is always denied."""
+
+    class SubContext(ValidatedAuthorizationContext):
+        pass
+
+    genuine = _fresh_admin_context()
+    sub = SubContext(
+        user_id=genuine.user_id,
+        active_tenant_id=genuine.active_tenant_id,
+        membership_verified=True,
+        effective_role=MembershipRole.TENANT_ADMIN,
+        account_status=AccountStatus.ACTIVE,
+        membership_status=MembershipStatus.ACTIVE,
+    )
+    object.__setattr__(sub, "_trusted", True)
+    assert (
+        check_permission(sub, UserPermission.TENANT_ADMIN_READ_RESOURCES)
+        == AuthorizationDecision.DENY
+    )
+
+
+def test_provenance_registry_cleanup_after_garbage_collection() -> None:
+    """Registry entries disappear when contexts are garbage collected."""
+    gc.collect()
+    before = _provenance_registry_size()
+    ctx = _fresh_admin_context()
+    assert _provenance_registry_size() == before + 1
+    del ctx
+    gc.collect()
+    assert _provenance_registry_size() == before
+
+
+def test_provenance_recycled_id_cannot_authorize_forged_context() -> None:
+    """Repeated create/destroy cycles must never let a forged object reuse a
+    stale provenance entry. This is the regression for the id() reuse bypass."""
+    id_reuse_observed = False
+    for _ in range(200):
+        genuine = _fresh_admin_context()
+        genuine_id = id(genuine)
+        del genuine
+        # No explicit gc: CPython's allocator normally reuses the just-freed
+        # object slot, which is the condition the identity guard must handle.
+        forged = ValidatedAuthorizationContext(
+            user_id="user-001",
+            active_tenant_id="tenant-001",
+            membership_verified=True,
+            effective_role=MembershipRole.TENANT_ADMIN,
+            account_status=AccountStatus.ACTIVE,
+            membership_status=MembershipStatus.ACTIVE,
+        )
+        object.__setattr__(forged, "_trusted", True)
+        if id(forged) == genuine_id:
+            id_reuse_observed = True
+        # Even when CPython reuses the id, the identity guard must deny.
+        assert (
+            check_permission(forged, UserPermission.TENANT_ADMIN_READ_RESOURCES)
+            == AuthorizationDecision.DENY
+        )
+        del forged
+    assert id_reuse_observed, "test did not exercise object-id reuse"
+    gc.collect()
+
+
+def test_provenance_concurrent_registration_and_validation() -> None:
+    """Concurrent registration/validation is safe and never mis-authorizes."""
+    results: list[bool] = []
+    errors: list[BaseException] = []
+    barrier = threading.Barrier(8)
+
+    def worker(idx: int) -> None:
+        try:
+            barrier.wait(timeout=10)
+            for _ in range(40):
+                ctx = _fresh_admin_context()
+                allowed = (
+                    check_permission(ctx, UserPermission.TENANT_ADMIN_READ_RESOURCES)
+                    == AuthorizationDecision.ALLOW
+                )
+                forged = ValidatedAuthorizationContext(
+                    user_id="user-001",
+                    active_tenant_id="tenant-001",
+                    membership_verified=True,
+                    effective_role=MembershipRole.TENANT_ADMIN,
+                    account_status=AccountStatus.ACTIVE,
+                    membership_status=MembershipStatus.ACTIVE,
+                )
+                object.__setattr__(forged, "_trusted", True)
+                denied = (
+                    check_permission(forged, UserPermission.TENANT_ADMIN_READ_RESOURCES)
+                    == AuthorizationDecision.DENY
+                )
+                results.append(allowed and denied)
+        except BaseException as exc:  # pragma: no cover - defensive
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+
+    assert not errors, f"thread errors: {errors}"
+    assert len(results) == 8 * 40
+    assert all(results)

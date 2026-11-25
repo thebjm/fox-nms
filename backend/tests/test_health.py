@@ -37,6 +37,12 @@ EXPECTED_VERSION = os.environ.get("API_VERSION", "0.1.0-phase1")
 
 client = TestClient(app)
 
+# Access tokens are short-lived (JWT_ACCESS_TOKEN_EXPIRES = 1 hour). A literal
+# token embedded in a test file becomes invalid once that window passes, so
+# generate a fresh token at import time using the real auth helper. This keeps
+# the tests exercising genuine JWT verification without weakening auth.
+TEST_BEARER_TOKEN = f"Bearer {create_access_token('test-user-001')}"
+
 
 # -------------------------------------------------------------------------
 # 1. Health‑endpoint tests (unchanged from original suite)
@@ -65,7 +71,7 @@ def test_metrics():
 
 
 def test_api_v1_health():
-    r = client.get("/api/v1/health", headers={"Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ0ZXN0LXVzZXItMDAxIiwiaWF0IjoxNzk0NjYyMDM4LCJleHAiOjE3OTQ2NjU2Mzh9.wBTeweTVzz3wpk0v2PxSMCORq4LvY0Xzk9DKfIW82zQ"})
+    r = client.get("/api/v1/health", headers={"Authorization": TEST_BEARER_TOKEN})
     assert r.status_code == 200
     assert r.json() == {
         "status": "ok",
@@ -87,7 +93,7 @@ def test_docs_and_openapi_version():
 # -------- device-inventory prototype tests (unchanged) --------
 
 def test_device_list_returns_envelope():
-    r = client.get("/api/v1/devices", headers={"Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ0ZXN0LXVzZXItMDAxIiwiaWF0IjoxNzk0NjYyMDM4LCJleHAiOjE3OTQ2NjU2Mzh9.wBTeweTVzz3wpk0v2PxSMCORq4LvY0Xzk9DKfIW82zQ"})
+    r = client.get("/api/v1/devices", headers={"Authorization": TEST_BEARER_TOKEN})
     assert r.status_code == 200
     body = r.json()
     assert "data" in body
@@ -100,7 +106,7 @@ def test_device_list_returns_envelope():
 
 
 def test_device_list_pagination():
-    r = client.get("/api/v1/devices?page=2&page_size=2", headers={"Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ0ZXN0LXVzZXItMDAxIiwiaWF0IjoxNzk0NjYyMDM4LCJleHAiOjE3OTQ2NjU2Mzh9.wBTeweTVzz3wpk0v2PxSMCORq4LvY0Xzk9DKfIW82zQ"})
+    r = client.get("/api/v1/devices?page=2&page_size=2", headers={"Authorization": TEST_BEARER_TOKEN})
     assert r.status_code == 200
     body = r.json()
     assert body["page"] == 2
@@ -109,7 +115,7 @@ def test_device_list_pagination():
 
 
 def test_device_list_status_filter():
-    r = client.get("/api/v1/devices?status=unreachable", headers={"Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ0ZXN0LXVzZXItMDAxIiwiaWF0IjoxNzk0NjYyMDM4LCJleHAiOjE3OTQ2NjU2Mzh9.wBTeweTVzz3wpk0v2PxSMCORq4LvY0Xzk9DKfIW82zQ"})
+    r = client.get("/api/v1/devices?status=unreachable", headers={"Authorization": TEST_BEARER_TOKEN})
     assert r.status_code == 200
     body = r.json()
     assert body["total"] > 0
@@ -118,7 +124,7 @@ def test_device_list_status_filter():
 
 
 def test_device_list_device_type_filter():
-    r = client.get("/api/v1/devices?device_type=firewall", headers={"Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ0ZXN0LXVzZXItMDAxIiwiaWF0IjoxNzk0NjYyMDM4LCJleHAiOjE3OTQ2NjU2Mzh9.wBTeweTVzz3wpk0v2PxSMCORq4LvY0Xzk9DKfIW82zQ"})
+    r = client.get("/api/v1/devices?device_type=firewall", headers={"Authorization": TEST_BEARER_TOKEN})
     assert r.status_code == 200
     body = r.json()
     assert body["total"] > 0
@@ -127,7 +133,7 @@ def test_device_list_device_type_filter():
 
 
 def test_device_list_hostname_search():
-    r = client.get("/api/v1/devices?hostname=nms-core", headers={"Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ0ZXN0LXVzZXItMDAxIiwiaWF0IjoxNzk0NjYyMDM4LCJleHAiOjE3OTQ2NjU2Mzh9.wBTeweTVzz3wpk0v2PxSMCORq4LvY0Xzk9DKfIW82zQ"})
+    r = client.get("/api/v1/devices?hostname=nms-core", headers={"Authorization": TEST_BEARER_TOKEN})
     assert r.status_code == 200
     body = r.json()
     assert body["total"] > 0
@@ -136,19 +142,19 @@ def test_device_list_hostname_search():
 
 
 def test_device_detail_known_uuid():
-    r = client.get("/api/v1/devices/dev-001", headers={"Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ0ZXN0LXVzZXItMDAxIiwiaWF0IjoxNzk0NjYyMDM4LCJleHAiOjE3OTQ2NjU2Mzh9.wBTeweTVzz3wpk0v2PxSMCORq4LvY0Xzk9DKfIW82zQ"})
+    r = client.get("/api/v1/devices/dev-001", headers={"Authorization": TEST_BEARER_TOKEN})
     assert r.status_code == 200
     body = r.json()
     assert body["data"]["hostname"] == "nms-core-01"
 
 
 def test_device_detail_unknown_uuid_404():
-    r = client.get("/api/v1/devices/nonexistent", headers={"Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ0ZXN0LXVzZXItMDAxIiwiaWF0IjoxNzk0NjYyMDM4LCJleHAiOjE3OTQ2NjU2Mzh9.wBTeweTVzz3wpk0v2PxSMCORq4LvY0Xzk9DKfIW82zQ"})
+    r = client.get("/api/v1/devices/nonexistent", headers={"Authorization": TEST_BEARER_TOKEN})
     assert r.status_code == 404
 
 
 def test_device_detail_invalid_uuid_404():
-    r = client.get("/api/v1/devices/ not-a-uuid ", headers={"Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ0ZXN0LXVzZXItMDAxIiwiaWF0IjoxNzk0NjYyMDM4LCJleHAiOjE3OTQ2NjU2Mzh9.wBTeweTVzz3wpk0v2PxSMCORq4LvY0Xzk9DKfIW82zQ"})
+    r = client.get("/api/v1/devices/ not-a-uuid ", headers={"Authorization": TEST_BEARER_TOKEN})
     assert r.status_code == 404
 
 
@@ -159,7 +165,7 @@ def test_device_invalid_ip_rejected():
     # Invalid hostname (empty) would be caught by the schema on POST,
     # but GET only passes query strings. Verify the list endpoint still works
     # with a nonsensical hostname filter.
-    r = client.get("/api/v1/devices?hostname=@@invalid!!!", headers={"Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ0ZXN0LXVzZXItMDAxIiwiaWF0IjoxNzk0NjYyMDM4LCJleHAiOjE3OTQ2NjU2Mzh9.wBTeweTVzz3wpk0v2PxSMCORq4LvY0Xzk9DKfIW82zQ"})
+    r = client.get("/api/v1/devices?hostname=@@invalid!!!", headers={"Authorization": TEST_BEARER_TOKEN})
     assert r.status_code == 200  # gracefully returns (possibly empty) results
 
 
@@ -181,7 +187,7 @@ def test_existing_health_endpoints_unchanged():
     assert r.status_code == 200
     assert "text/plain" in r.headers["content-type"]
 
-    r = client.get("/api/v1/health", headers={"Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ0ZXN0LXVzZXItMDAxIiwiaWF0IjoxNzk0NjYyMDM4LCJleHAiOjE3OTQ2NjU2Mzh9.wBTeweTVzz3wpk0v2PxSMCORq4LvY0Xzk9DKfIW82zQ"})
+    r = client.get("/api/v1/health", headers={"Authorization": TEST_BEARER_TOKEN})
     assert r.status_code == 200
     assert r.json() == {
         "status": "ok",

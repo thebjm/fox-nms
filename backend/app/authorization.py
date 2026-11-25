@@ -11,11 +11,16 @@ dependency, no secrets hard-coded.
 
 # Provenance boundary (FIX8D)
 
-A module-private weak-reference registry of context objects produced
-by validate_membership() is used by check_permission() to verify
-provenance.  The registry uses weak references so entries disappear
-automatically when contexts are garbage-collected.  Each registered
-context carries an immutable snapshot of its security-relevant fields;
+A module-private provenance registry links each context produced by
+validate_membership() to an immutable snapshot of its security-relevant
+fields.  The registry is keyed by id(context) only as a fast index; a
+lookup is accepted solely when a weak reference in the entry resolves
+to the exact same object (``is``).  The weak reference carries a cleanup
+callback that removes the entry when the context is garbage-collected.
+This prevents recycled object ids, equal-valued objects, subclasses,
+copies and forged contexts from inheriting provenance.  Access is
+guarded by a re-entrant lock for thread safety.
+
 check_permission() compares current field values against the stored
 snapshot and denies if any field has mutated.  Direct construction,
 copying, cloning, or reconstruction will never produce a registered
@@ -36,6 +41,7 @@ from __future__ import annotations
 import abc
 import gc
 import logging
+import threading
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Protocol, TypedDict
@@ -184,31 +190,89 @@ class AccountStatusProvider(Protocol):
 # Module-private weak-reference provenance registry (FIX8D)
 # -------------------------------------------------------------------------
 
-#: Weak-reference registry mapping context objects to immutable
-#: security-snapshots.  Each entry uses a weak reference to the
-#: context key, so entries are automatically removed when the
-#: corresponding context object is garbage-collected.  The registry
-#: uses weak references keyed by context identity (not equality), so
-#: distinct context objects with identical field values remain
-#: distinguishable.
+#: Provenance snapshot captured at validation time.
+_ProvenanceSnapshot = tuple[
+    str, str, MembershipRole, AccountStatus, MembershipStatus, bool
+]
+
+#: A registry entry.  It is weak-referenceable so it can carry a weakref
+#: callback to the *context* object (the value, not the snapshot).  The
+#: snapshot is held strongly here, but no strong reference to the context
+#: is retained, so entries cannot keep contexts alive.
+class _ProvenanceRecord:
+    __slots__ = ("context_ref", "snapshot")
+
+    def __init__(
+        self,
+        context_ref: weakref.ReferenceType[ValidatedAuthorizationContext],
+        snapshot: _ProvenanceSnapshot,
+    ) -> None:
+        self.context_ref = context_ref
+        self.snapshot = snapshot
+
+
+#: Module-private provenance registry keyed by id(context).
 #:
-#: Values are tuples of (user_id, active_tenant_id, effective_role,
-#: account_status, membership_status, membership_verified) captured
-#: at validation time.  No strong references to the context itself
-#: are retained; the weak reference key allows garbage collection.
-#:
-#: check_permission() verifies that the exact passed context object's
-#: weak reference is present in this registry, then compares all
-#: current security-relevant fields against the stored snapshot.  Any
-#: field mismatch causes DENY, regardless of _trusted or other
-#: mutable attributes.
-#:
-#: This registry is module-private: no public API exists to add or remove
-#: entries.  Entry addition occurs exclusively in validate_membership().
-__validated_context_registry: weakref.WeakValueDictionary[
-    int,  # keyed by id(context) for identity-based lookup (bypasses __eq__)
-    tuple[str, str, MembershipRole, AccountStatus, MembershipStatus, bool],
-] = {}
+#: Security properties:
+#:   * id() is used only as a fast lookup index, never as proof of identity.
+#:     A lookup is accepted only when ``record.context_ref() is context``;
+#:     a stale entry whose id was recycled therefore cannot authorize a
+#:     different object.
+#:   * Each record holds a weakref to the context with a callback that
+#:     removes the entry when the context is garbage-collected, so stale
+#:     entries do not accumulate and no strong reference is retained.
+#:   * A re-entrant lock guards registration, lookup and cleanup because
+#:     weakref callbacks may run on any thread during garbage collection.
+#:   * The class's value-based __eq__/__hash__ are deliberately not used
+#:     for provenance; identity is always verified with ``is``.
+__validated_context_registry: dict[int, _ProvenanceRecord] = {}
+__registry_lock = threading.RLock()
+
+
+def _register_context(
+    context: ValidatedAuthorizationContext,
+    snapshot: _ProvenanceSnapshot,
+) -> None:
+    """Register a freshly validated context. Called only by validate_membership()."""
+    context_id = id(context)
+
+    def _on_collected(
+        ref: weakref.ReferenceType[ValidatedAuthorizationContext],
+        key: int = context_id,
+    ) -> None:
+        with __registry_lock:
+            current = __validated_context_registry.get(key)
+            if current is not None and current.context_ref is ref:
+                del __validated_context_registry[key]
+
+    record = _ProvenanceRecord(weakref.ref(context, _on_collected), snapshot)
+    with __registry_lock:
+        __validated_context_registry[context_id] = record
+
+
+def _lookup_snapshot(
+    context: ValidatedAuthorizationContext,
+) -> _ProvenanceSnapshot | None:
+    """Return the provenance snapshot only for the exact registered object.
+
+    Returns None for unregistered, forged, subclassed or recycled-id objects.
+    """
+    context_id = id(context)
+    with __registry_lock:
+        record = __validated_context_registry.get(context_id)
+        if record is None:
+            return None
+        # Identity guard: a recycled id or an equal-but-different object
+        # must never inherit another object's provenance.
+        if record.context_ref() is not context:
+            return None
+        return record.snapshot
+
+
+def _provenance_registry_size() -> int:
+    """Return the current entry count. Introspection for regression tests."""
+    with __registry_lock:
+        return len(__validated_context_registry)
 
 
 # -------------------------------------------------------------------------
@@ -417,11 +481,9 @@ def validate_membership(
         account_status=account_status,
         membership_status=MembershipStatus(_memb_status),
     )
-    # Store an immutable snapshot in the weak-reference registry.
-    # The key is id(ctx) for identity-based lookup (bypasses __eq__ on
-    # the context class).  The value is a snapshot of security-relevant
-    # fields captured at validation time.
-    snapshot: tuple[str, str, MembershipRole, AccountStatus, MembershipStatus, bool] = (
+    # Store an immutable snapshot with a weak reference to the context so
+    # provenance is tied to object identity, not a reusable id or field values.
+    snapshot: _ProvenanceSnapshot = (
         user_id,
         _memb_tenant_id,
         MembershipRole(_memb_role),
@@ -429,7 +491,7 @@ def validate_membership(
         MembershipStatus(_memb_status),
         True,
     )
-    __validated_context_registry[id(ctx)] = snapshot
+    _register_context(ctx, snapshot)
     object.__setattr__(ctx, "_trusted", True)
     return ctx
 
@@ -498,18 +560,16 @@ def check_permission(
         return AuthorizationDecision.DENY
     if not isinstance(context, ValidatedAuthorizationContext):
         return AuthorizationDecision.DENY
-    # PROVENANCE CHECK (FIX8D): the exact context object's identity must be
-    # registered in the provenance registry.  Registration uses id(context)
-    # for lookup, which bypasses __eq__ on the context class.  Direct
-    # construction, copying, cloning, or reconstruction will never
-    # produce a registered entry, so those contexts are always denied.
-    ctx_id = id(context)
-    if ctx_id not in __validated_context_registry:
+    # PROVENANCE CHECK (FIX8D): the exact context object must be registered.
+    # id() is only a lookup index; _lookup_snapshot() additionally verifies
+    # ``record.context_ref() is context`` so recycled ids, equal-valued
+    # objects, subclasses and forged copies cannot inherit provenance.
+    stored_snapshot = _lookup_snapshot(context)
+    if stored_snapshot is None:
         return AuthorizationDecision.DENY
     # Snapshot verification: compare current field values against the
     # stored snapshot from validate_membership().  Any mutation causes
     # DENY, regardless of _trusted or other mutable attributes.
-    stored_snapshot = __validated_context_registry[ctx_id]
     (
         _stored_user_id,
         _stored_active_tenant_id,
